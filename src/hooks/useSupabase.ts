@@ -55,7 +55,7 @@ function formatSupabaseError(err: any) {
 }
 
 /* =====================================================
-   AUTH HOOK - VERSÃO CORRIGIDA (USANDO TABELA usuarios)
+   AUTH HOOK - VERSÃO OTIMIZADA (SEM RELOAD AO TROCAR DE ABA)
 ===================================================== */
 
 export const useAuth = () => {
@@ -67,8 +67,6 @@ export const useAuth = () => {
   const [initialized, setInitialized] = useState(false);
 
   const bootedRef = useRef(false);
-  const sessionCheckRef = useRef(false);
-  const lastActivityRef = useRef(Date.now());
 
   useEffect(() => {
     userRef.current = user;
@@ -76,8 +74,8 @@ export const useAuth = () => {
 
   const isAdmin = useMemo(() => user?.role === 'admin', [user]);
 
-  const fetchUserProfile = useCallback(async (userId: string, isRetry = false) => {
-    if (userRef.current && !isRetry) {
+  const fetchUserProfile = useCallback(async (userId: string, force = false) => {
+    if (userRef.current && userRef.current.id === userId && !force) {
       return userRef.current;
     }
 
@@ -92,10 +90,7 @@ export const useAuth = () => {
         'fetchUserProfile'
       );
 
-      if (error) {
-        console.error('[fetchUserProfile] Supabase error:', error);
-        throw error;
-      }
+      if (error) throw error;
 
       if (!data) {
         setError('Usuário não encontrado.');
@@ -124,12 +119,6 @@ export const useAuth = () => {
         return null;
       }
 
-      supabase
-        .from('usuarios')
-        .update({ updated_at: new Date().toISOString() })
-        .eq('id', userId)
-        .then(() => {});
-
       setUser(profile);
       setError(null);
       return profile;
@@ -141,36 +130,8 @@ export const useAuth = () => {
     }
   }, []);
 
-  const checkSession = useCallback(async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      if (!session) {
-        if (userRef.current) {
-          setUser(null);
-        }
-        return false;
-      }
-
-      const expiresAt = session.expires_at;
-      if (expiresAt && expiresAt * 1000 < Date.now()) {
-        const { data: { session: newSession }, error } = await supabase.auth.refreshSession();
-        if (error || !newSession) {
-          setUser(null);
-          return false;
-        }
-      }
-
-      return true;
-    } catch (error) {
-      console.error('[checkSession] erro:', error);
-      return false;
-    }
-  }, []);
-
   useEffect(() => {
     let mounted = true;
-    let visibilityHandler: (() => void) | null = null;
 
     if (bootedRef.current) return;
     bootedRef.current = true;
@@ -178,7 +139,6 @@ export const useAuth = () => {
     const boot = async () => {
       try {
         setLoading(true);
-
         const res = await withTimeout(supabase.auth.getSession(), 10000, 'getSession');
         const session = res?.data?.session;
 
@@ -205,98 +165,31 @@ export const useAuth = () => {
 
     boot();
 
-    const handleVisibilityChange = async () => {
-      if (document.visibilityState === 'visible') {
-        const now = Date.now();
-        const timeSinceLastActivity = now - lastActivityRef.current;
-        
-        if (timeSinceLastActivity > 60000 && userRef.current) {
-          console.log('[Visibility] Verificando sessão...');
-          const hasValidSession = await checkSession();
-          
-          if (!hasValidSession && userRef.current) {
-            console.log('[Visibility] Sessão inválida, recarregando...');
-            const session = await supabase.auth.getSession();
-            if (session.data.session?.user?.id) {
-              await fetchUserProfile(session.data.session.user.id, true);
-            } else {
-              setUser(null);
-            }
-          }
-        }
-        
-        lastActivityRef.current = now;
-      }
-    };
-
-    visibilityHandler = handleVisibilityChange;
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
+    // Ouvinte nativo do Supabase. Sem hacks de visibilidade de aba.
     const { data: sub } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (!mounted) return;
 
       console.log('[Auth Change]', event, session?.user?.id);
 
-      if (sessionCheckRef.current) return;
-      sessionCheckRef.current = true;
-
-      try {
-        setLoading(true);
-
-        if (event === 'SIGNED_OUT') {
-          setUser(null);
-          setError(null);
-          return;
-        }
-
-        if (!session?.user?.id) {
-          setUser(null);
-          setError(null);
-          return;
-        }
-
-        if (event === 'SIGNED_IN') {
-          await fetchUserProfile(session.user.id);
-          return;
-        }
-
-        if (event === 'TOKEN_REFRESHED') {
-          if (!userRef.current) {
-            await fetchUserProfile(session.user.id);
-          }
-          return;
-        }
-
-        if (event === 'USER_UPDATED') {
-          if (userRef.current && userRef.current.id !== session.user.id) {
-            await fetchUserProfile(session.user.id);
-          }
-          return;
-        }
-
-        if (!userRef.current) {
-          await fetchUserProfile(session.user.id);
-        }
-      } catch (err: any) {
-        console.error('[AuthState] erro:', err);
+      if (event === 'SIGNED_OUT') {
         setUser(null);
-        setError('Erro auth: ' + formatSupabaseError(err));
-      } finally {
-        setLoading(false);
-        setTimeout(() => {
-          sessionCheckRef.current = false;
-        }, 1000);
+        setError(null);
+        return;
+      }
+
+      if (session?.user?.id) {
+        // Apenas atualiza o perfil se ele ainda não existir no estado
+        if (!userRef.current || userRef.current.id !== session.user.id) {
+          await fetchUserProfile(session.user.id);
+        }
       }
     });
 
     return () => {
       mounted = false;
-      if (visibilityHandler) {
-        document.removeEventListener('visibilitychange', visibilityHandler);
-      }
       sub?.subscription?.unsubscribe();
     };
-  }, [fetchUserProfile, checkSession]);
+  }, [fetchUserProfile]);
 
   const signIn = async (email: string, password: string) => {
     try {
@@ -307,7 +200,7 @@ export const useAuth = () => {
       if (error) throw error;
       
       if (data.user) {
-        await fetchUserProfile(data.user.id);
+        await fetchUserProfile(data.user.id, true);
       }
       
       return data;
@@ -404,16 +297,12 @@ export const useAuth = () => {
 
   const refreshSession = useCallback(async () => {
     try {
-      setLoading(true);
       const { data: { session } } = await supabase.auth.getSession();
-      
       if (session?.user?.id) {
         await fetchUserProfile(session.user.id, true);
       }
     } catch (error) {
       console.error('[refreshSession] erro:', error);
-    } finally {
-      setLoading(false);
     }
   }, [fetchUserProfile]);
 

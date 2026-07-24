@@ -1,14 +1,16 @@
+// src/components/dashboard/DashboardStats.tsx
 import React, { useEffect, useState } from 'react';
 import {
-  Package,
+  Car,
   UserCheck,
   DollarSign,
-  Clock3,
+  Clock,
+  Timer,
   AlertCircle,
   TrendingUp,
   Trophy,
   ThumbsDown,
-  ShoppingBag,
+  Users,
   Wallet,
 } from 'lucide-react';
 import { supabase } from '../../hooks/useSupabase';
@@ -17,28 +19,29 @@ import { supabase } from '../../hooks/useSupabase';
    TYPES
 ===================================================== */
 interface DashboardStatsData {
-  pedidos_hoje: number;
-  entregas_andamento: number;
-  motoboys_online: number;
+  corridas_hoje: number;
+  corridas_andamento: number;
+  motoristas_online: number;
   faturamento_dia: number;
   taxas_pendentes: number;
-  tempo_medio_entrega: number;
+  tempo_medio_corrida: number; // em minutos
+  tempo_medio_embarque: number; // em minutos
 }
 
 interface DashboardHighlightsData {
-  best_motoboy_name: string | null;
-  best_motoboy_rating: number | null;
-  best_motoboy_total_reviews: number | null;
+  best_motorista_name: string | null;
+  best_motorista_rating: number | null;
+  best_motorista_total_reviews: number | null;
 
-  worst_motoboy_name: string | null;
-  worst_motoboy_rating: number | null;
-  worst_motoboy_total_reviews: number | null;
+  worst_motorista_name: string | null;
+  worst_motorista_rating: number | null;
+  worst_motorista_total_reviews: number | null;
 
-  top_customer_orders_name: string | null;
-  top_customer_total_orders: number | null;
+  top_passageiro_corridas_name: string | null;
+  top_passageiro_total_corridas: number | null;
 
-  top_customer_spent_name: string | null;
-  top_customer_total_spent: number | null;
+  top_passageiro_gasto_name: string | null;
+  top_passageiro_total_gasto: number | null;
 }
 
 interface StatsCardProps {
@@ -207,8 +210,8 @@ const HighlightCard: React.FC<HighlightCardProps> = ({
 ===================================================== */
 const StatsSkeleton = () => {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-      {[...Array(6)].map((_, i) => (
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+      {[...Array(7)].map((_, i) => (
         <div
           key={i}
           className="h-36 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
@@ -329,10 +332,10 @@ export const DashboardStats: React.FC = () => {
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-lg font-bold text-slate-800">
-              Visão geral do dia
+              Visão Geral do Aplicativo de Corridas
             </h3>
             <p className="text-sm text-slate-500">
-              Indicadores atualizados da operação em tempo real
+              Métricas de faturamento, tempo de espera e corridas em tempo real
             </p>
           </div>
 
@@ -365,27 +368,27 @@ export const DashboardStats: React.FC = () => {
             </div>
           </div>
         ) : stats ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
             <StatsCard
-              title="Pedidos de Hoje"
-              value={formatNumberBR(stats.pedidos_hoje)}
-              subtitle="Total de pedidos criados hoje"
-              icon={<Package size={24} />}
+              title="Corridas Hoje"
+              value={formatNumberBR(stats.corridas_hoje)}
+              subtitle="Total de corridas solicitadas hoje"
+              icon={<Car size={24} />}
               color="blue"
             />
 
             <StatsCard
-              title="Entregas em Andamento"
-              value={formatNumberBR(stats.entregas_andamento)}
-              subtitle="Pedidos que ainda estão em rota"
-              icon={<Clock3 size={24} />}
+              title="Corridas em Andamento"
+              value={formatNumberBR(stats.corridas_andamento)}
+              subtitle="Viagens ativas no momento"
+              icon={<Clock size={24} />}
               color="orange"
             />
 
             <StatsCard
-              title="Motorista Online"
-              value={formatNumberBR(stats.motoboys_online)}
-              subtitle="Profissionais disponíveis no momento"
+              title="Motoristas Online"
+              value={formatNumberBR(stats.motoristas_online)}
+              subtitle="Profissionais disponíveis no app"
               icon={<UserCheck size={24} />}
               color="green"
             />
@@ -393,7 +396,7 @@ export const DashboardStats: React.FC = () => {
             <StatsCard
               title="Faturamento do Dia"
               value={formatCurrencyBRL(stats.faturamento_dia)}
-              subtitle="Valor total gerado nas entregas hoje"
+              subtitle="Valor total gerado nas viagens hoje"
               icon={<DollarSign size={24} />}
               color="purple"
             />
@@ -401,17 +404,25 @@ export const DashboardStats: React.FC = () => {
             <StatsCard
               title="Taxas Pendentes"
               value={formatNumberBR(stats.taxas_pendentes)}
-              subtitle="Cobranças pendentes de regularização"
+              subtitle="Comissões ou taxas aguardando repasse"
               icon={<AlertCircle size={24} />}
               color="red"
             />
 
             <StatsCard
-              title="Tempo Médio de Entrega"
-              value={`${formatNumberBR(stats.tempo_medio_entrega)} min`}
-              subtitle="Média de duração das entregas finalizadas"
-              icon={<Clock3 size={24} />}
+              title="Tempo Médio de Corrida"
+              value={`${formatNumberBR(stats.tempo_medio_corrida)} min`}
+              subtitle="Duração média das viagens finalizadas"
+              icon={<Timer size={24} />}
               color="blue"
+            />
+
+            <StatsCard
+              title="Tempo Médio de Embarque"
+              value={`${formatNumberBR(stats.tempo_medio_embarque)} min`}
+              subtitle="Espera do passageiro até o motorista chegar"
+              icon={<Clock size={24} />}
+              color="orange"
             />
           </div>
         ) : null}
@@ -421,10 +432,10 @@ export const DashboardStats: React.FC = () => {
       <section className="space-y-5">
         <div>
           <h3 className="text-lg font-bold text-slate-800">
-            Destaques da operação
+            Destaques da Operação
           </h3>
           <p className="text-sm text-slate-500">
-            Ranking dinâmico de desempenho de motoboys e clientes
+            Ranking dinâmico de desempenho de motoristas e passageiros
           </p>
         </div>
 
@@ -456,10 +467,10 @@ export const DashboardStats: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
             <HighlightCard
               title="Motorista Melhor Avaliação"
-              value={highlights.best_motoboy_name || 'Sem dados'}
+              value={highlights.best_motorista_name || 'Sem dados'}
               subtitle={
-                highlights.best_motoboy_name
-                  ? `${formatNumberBR(highlights.best_motoboy_rating || 0)}% de avaliações positivas • ${formatNumberBR(highlights.best_motoboy_total_reviews || 0)} avaliações`
+                highlights.best_motorista_name
+                  ? `${formatNumberBR(highlights.best_motorista_rating || 0)} estrelas • ${formatNumberBR(highlights.best_motorista_total_reviews || 0)} avaliações`
                   : 'Ainda não há avaliações suficientes'
               }
               icon={<Trophy size={22} />}
@@ -468,10 +479,10 @@ export const DashboardStats: React.FC = () => {
 
             <HighlightCard
               title="Motorista Pior Avaliação"
-              value={highlights.worst_motoboy_name || 'Sem dados'}
+              value={highlights.worst_motorista_name || 'Sem dados'}
               subtitle={
-                highlights.worst_motoboy_name
-                  ? `${formatNumberBR(highlights.worst_motoboy_rating || 0)}% de avaliações positivas • ${formatNumberBR(highlights.worst_motoboy_total_reviews || 0)} avaliações`
+                highlights.worst_motorista_name
+                  ? `${formatNumberBR(highlights.worst_motorista_rating || 0)} estrelas • ${formatNumberBR(highlights.worst_motorista_total_reviews || 0)} avaliações`
                   : 'Ainda não há avaliações suficientes'
               }
               icon={<ThumbsDown size={22} />}
@@ -479,23 +490,23 @@ export const DashboardStats: React.FC = () => {
             />
 
             <HighlightCard
-              title="Cliente com Mais Pedidos"
-              value={highlights.top_customer_orders_name || 'Sem dados'}
+              title="Passageiro com Mais Corridas"
+              value={highlights.top_passageiro_corridas_name || 'Sem dados'}
               subtitle={
-                highlights.top_customer_orders_name
-                  ? `${formatNumberBR(highlights.top_customer_total_orders || 0)} pedidos realizados`
-                  : 'Nenhum cliente em destaque ainda'
+                highlights.top_passageiro_corridas_name
+                  ? `${formatNumberBR(highlights.top_passageiro_total_corridas || 0)} corridas realizadas`
+                  : 'Nenhum passageiro em destaque ainda'
               }
-              icon={<ShoppingBag size={22} />}
+              icon={<Users size={22} />}
               color="blue"
             />
 
             <HighlightCard
-              title="Cliente que Mais Gastou"
-              value={highlights.top_customer_spent_name || 'Sem dados'}
+              title="Passageiro que Mais Investiu"
+              value={highlights.top_passageiro_gasto_name || 'Sem dados'}
               subtitle={
-                highlights.top_customer_spent_name
-                  ? `${formatCurrencyBRL(highlights.top_customer_total_spent || 0)} em pedidos`
+                highlights.top_passageiro_gasto_name
+                  ? `${formatCurrencyBRL(highlights.top_passageiro_total_gasto || 0)} em corridas`
                   : 'Nenhum gasto registrado ainda'
               }
               icon={<Wallet size={22} />}

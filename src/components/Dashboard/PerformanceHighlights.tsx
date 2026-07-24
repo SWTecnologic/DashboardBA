@@ -1,28 +1,28 @@
+// src/components/dashboard/PerformanceHighlights.tsx
 import React, { useEffect, useState } from 'react';
 import {
   Trophy,
   ThumbsDown,
-  ShoppingBag,
+  Users,
   Wallet,
   AlertCircle,
-  Star,
 } from 'lucide-react';
 import { supabase } from '../../hooks/useSupabase';
 
 interface HighlightsData {
-  best_motoboy_name: string | null;
-  best_motoboy_rating: number | null;
-  best_motoboy_total_reviews: number | null;
+  best_motorista_name: string | null;
+  best_motorista_rating: number | null;
+  best_motorista_total_reviews: number | null;
 
-  worst_motoboy_name: string | null;
-  worst_motoboy_rating: number | null;
-  worst_motoboy_total_reviews: number | null;
+  worst_motorista_name: string | null;
+  worst_motorista_rating: number | null;
+  worst_motorista_total_reviews: number | null;
 
-  top_customer_orders_name: string | null;
-  top_customer_total_orders: number | null;
+  top_passageiro_corridas_name: string | null;
+  top_passageiro_total_corridas: number | null;
 
-  top_customer_spent_name: string | null;
-  top_customer_total_spent: number | null;
+  top_passageiro_gasto_name: string | null;
+  top_passageiro_total_gasto: number | null;
 }
 
 interface HighlightCardProps {
@@ -62,36 +62,24 @@ const HighlightCard: React.FC<HighlightCardProps> = ({
 }) => {
   const themes = {
     green: {
-      wrapper:
-        'from-emerald-500/10 to-green-500/10 border-emerald-100',
-      iconBox:
-        'bg-emerald-50 text-emerald-600 border-emerald-200',
-      avatar:
-        'from-emerald-500 to-green-500',
+      wrapper: 'from-emerald-500/10 to-green-500/10 border-emerald-100',
+      iconBox: 'bg-emerald-50 text-emerald-600 border-emerald-200',
+      avatar: 'from-emerald-500 to-green-500',
     },
     red: {
-      wrapper:
-        'from-red-500/10 to-rose-500/10 border-red-100',
-      iconBox:
-        'bg-red-50 text-red-600 border-red-200',
-      avatar:
-        'from-red-500 to-rose-500',
+      wrapper: 'from-red-500/10 to-rose-500/10 border-red-100',
+      iconBox: 'bg-red-50 text-red-600 border-red-200',
+      avatar: 'from-red-500 to-rose-500',
     },
     blue: {
-      wrapper:
-        'from-blue-500/10 to-cyan-500/10 border-blue-100',
-      iconBox:
-        'bg-blue-50 text-blue-600 border-blue-200',
-      avatar:
-        'from-blue-500 to-cyan-500',
+      wrapper: 'from-blue-500/10 to-cyan-500/10 border-blue-100',
+      iconBox: 'bg-blue-50 text-blue-600 border-blue-200',
+      avatar: 'from-blue-500 to-cyan-500',
     },
     purple: {
-      wrapper:
-        'from-violet-500/10 to-purple-500/10 border-violet-100',
-      iconBox:
-        'bg-violet-50 text-violet-600 border-violet-200',
-      avatar:
-        'from-violet-500 to-purple-500',
+      wrapper: 'from-violet-500/10 to-purple-500/10 border-violet-100',
+      iconBox: 'bg-violet-50 text-violet-600 border-violet-200',
+      avatar: 'from-violet-500 to-purple-500',
     },
   };
 
@@ -236,20 +224,20 @@ export const PerformanceHighlights: React.FC = () => {
     <div className="space-y-5">
       <div>
         <h3 className="text-lg font-bold text-slate-800">
-          Destaques da Operação
+          Destaques da Operação de Corridas
         </h3>
         <p className="text-sm text-slate-500">
-          Ranking atualizado dos principais desempenhos da plataforma
+          Ranking atualizado dos principais motoristas e passageiros da plataforma
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
         <HighlightCard
           title="Motorista Melhor Avaliação"
-          value={data.best_motoboy_name || 'Sem dados'}
+          value={data.best_motorista_name || 'Sem dados'}
           subtitle={
-            data.best_motoboy_name
-              ? `${formatNumberBR(data.best_motoboy_rating || 0)}% de avaliações positivas • ${formatNumberBR(data.best_motoboy_total_reviews || 0)} avaliações`
+            data.best_motorista_name
+              ? `${formatNumberBR(data.best_motorista_rating || 0)} estrelas • ${formatNumberBR(data.best_motorista_total_reviews || 0)} avaliações`
               : 'Ainda não há avaliações suficientes'
           }
           icon={<Trophy size={22} />}
@@ -258,10 +246,10 @@ export const PerformanceHighlights: React.FC = () => {
 
         <HighlightCard
           title="Motorista Pior Avaliação"
-          value={data.worst_motoboy_name || 'Sem dados'}
+          value={data.worst_motorista_name || 'Sem dados'}
           subtitle={
-            data.worst_motoboy_name
-              ? `${formatNumberBR(data.worst_motoboy_rating || 0)}% de avaliações positivas • ${formatNumberBR(data.worst_motoboy_total_reviews || 0)} avaliações`
+            data.worst_motorista_name
+              ? `${formatNumberBR(data.worst_motorista_rating || 0)} estrelas • ${formatNumberBR(data.worst_motorista_total_reviews || 0)} avaliações`
               : 'Ainda não há avaliações suficientes'
           }
           icon={<ThumbsDown size={22} />}
@@ -269,23 +257,23 @@ export const PerformanceHighlights: React.FC = () => {
         />
 
         <HighlightCard
-          title="Cliente com Mais Pedidos"
-          value={data.top_customer_orders_name || 'Sem dados'}
+          title="Passageiro com Mais Corridas"
+          value={data.top_passageiro_corridas_name || 'Sem dados'}
           subtitle={
-            data.top_customer_orders_name
-              ? `${formatNumberBR(data.top_customer_total_orders || 0)} pedidos realizados`
-              : 'Nenhum cliente em destaque ainda'
+            data.top_passageiro_corridas_name
+              ? `${formatNumberBR(data.top_passageiro_total_corridas || 0)} corridas realizadas`
+              : 'Nenhum passageiro em destaque ainda'
           }
-          icon={<ShoppingBag size={22} />}
+          icon={<Users size={22} />}
           theme="blue"
         />
 
         <HighlightCard
-          title="Cliente que Mais Gastou"
-          value={data.top_customer_spent_name || 'Sem dados'}
+          title="Passageiro que Mais Investiu"
+          value={data.top_passageiro_gasto_name || 'Sem dados'}
           subtitle={
-            data.top_customer_spent_name
-              ? `${formatCurrencyBRL(data.top_customer_total_spent || 0)} em pedidos`
+            data.top_passageiro_gasto_name
+              ? `${formatCurrencyBRL(data.top_passageiro_total_gasto || 0)} em corridas`
               : 'Nenhum gasto registrado ainda'
           }
           icon={<Wallet size={22} />}

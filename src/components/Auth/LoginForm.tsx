@@ -45,17 +45,24 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onLogin }) => {
 
           <div className="p-8">
             <div className="text-center mb-8">
-              {/* Logo Centralizada */}
-              <div className="mx-auto h-20 w-20 bg-slate-50 rounded-xl flex items-center justify-center mb-4 border border-slate-100 shadow-sm">
-                <img 
-                  src="icon.png" 
-                  alt="Admin Logo" 
-                  className="w-full h-full object-contain rounded-lg p-1"
-                />
+              {/* Logo Redonda com Arco Decorativo */}
+              <div className="mx-auto h-24 w-24 relative flex items-center justify-center mb-4">
+                {/* Arco Decorativo ao Redor */}
+                <div className="absolute inset-0 rounded-full border-2 border-dashed border-orange-500 animate-spin-slow"></div>
+                <div className="absolute -inset-1 rounded-full border-2 border-orange-500/30"></div>
+                
+                {/* Container da Imagem Redonda */}
+                <div className="h-20 w-20 bg-slate-50 rounded-full overflow-hidden flex items-center justify-center border-2 border-orange-500 shadow-md p-1 relative z-10">
+                  <img 
+                    src="icon.png" 
+                    alt="Admin Logo" 
+                    className="w-full h-full object-cover rounded-full"
+                  />
+                </div>
               </div>
               
               <h2 className="text-xl font-bold text-slate-800 uppercase tracking-wide flex items-center justify-center gap-2">
-                Painel Admin
+                Dashboard BoraAli
               </h2>
             </div>
 

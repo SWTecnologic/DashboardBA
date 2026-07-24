@@ -8,19 +8,18 @@ import {
   ShieldCheck,
   ShieldAlert,
   FileText,
-  FileCheck,
   FileWarning,
   Wifi,
   WifiOff,
   Car,
   Star,
   DollarSign,
-  TrendingUp,
   CheckCircle2,
-  Clock,
   Ban,
   Activity,
-  AlertCircle
+  AlertCircle,
+  UserPlus,
+  Upload
 } from 'lucide-react';
 
 export const MotoboyList: React.FC = () => {
@@ -43,6 +42,39 @@ export const MotoboyList: React.FC = () => {
   const [profileLoading, setProfileLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'financial' | 'documents'>('overview');
   const [processingTaxa, setProcessingTaxa] = useState<string | null>(null);
+
+  // Estados para o Modal de Cadastro de Novo Motorista
+  const [isCreating, setIsCreating] = useState(false);
+  const [savingMotorista, setSavingMotorista] = useState(false);
+  const [novoMotoristaForm, setNovoMotoristaForm] = useState({
+    nome_completo: '',
+    email: '',
+    telefone: '',
+    cpf: '',
+    cnh: '',
+    veiculo_modelo: '',
+    veiculo_placa: '',
+    veiculo_cor: '',
+    categoria: 'comum',
+    aceita_pet: false,
+  });
+
+  // Arquivos de Upload
+  const [arquivosUpload, setArquivosUpload] = useState<{
+    foto_perfil: File | null;
+    cnh: File | null;
+    rg: File | null;
+    veiculo: File | null;
+    documento_veiculo: File | null;
+    placa: File | null;
+  }>({
+    foto_perfil: null,
+    cnh: null,
+    rg: null,
+    veiculo: null,
+    documento_veiculo: null,
+    placa: null,
+  });
 
   /* ================= HELPERS ================= */
   const formatLastOnline = (last?: string | null) => {
@@ -73,11 +105,18 @@ export const MotoboyList: React.FC = () => {
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
 
+  const isTaxaRealmenteEmDia = (moto: any) => {
+    if (!moto.taxa_mensal_paga || !moto.data_vencimento_taxa) return false;
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+    const vencimento = new Date(moto.data_vencimento_taxa);
+    return vencimento >= hoje;
+  };
+
   /* ================= FETCH LISTA ================= */
   const fetchMotoristas = async () => {
     setLoading(true);
     try {
-      // Busca motoristas juntando com os dados cadastrais da tabela 'usuarios' e localização/corrida atual
       const { data: mData, error: mErr } = await supabase
         .from('motoristas')
         .select(`
@@ -94,7 +133,6 @@ export const MotoboyList: React.FC = () => {
 
       if (mErr) throw mErr;
 
-      // Buscar se existe corrida ativa no momento para saber quem está "Em Corrida"
       const motoristaIds = (mData || []).map((m) => m.id);
       let corridasEmAndamento: Record<string, boolean> = {};
 
@@ -169,6 +207,123 @@ export const MotoboyList: React.FC = () => {
     await fetchMotoristaDetails(moto.id);
   };
 
+  /* ================= UPLOAD HELPER PARA O SUPABASE STORAGE ================= */
+  const uploadFileToStorage = async (file: File, folder: string): Promise<string> => {
+    const fileExt = file.name.split('.').pop();
+    const fileName = `${Math.random().toString(36).substring(2)}_${Date.now()}.${fileExt}`;
+    const filePath = `${folder}/${fileName}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('documentos-motoristas')
+      .upload(filePath, file);
+
+    if (uploadError) throw uploadError;
+
+    const { data } = supabase.storage
+      .from('documentos-motoristas')
+      .getPublicUrl(filePath);
+
+    return data.publicUrl;
+  };
+
+  /* ================= CADASTRAR NOVO MOTORISTA VIA EDGE FUNCTION ================= */
+  const handleCadastrarMotorista = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingMotorista(true);
+
+    try {
+      // 1. Invoca a Edge Function que cria o usuário no Auth (admin), salva na tabela e dispara o e-mail via SendGrid
+      const { data, error } = await supabase.functions.invoke('cadastrar-motorista', {
+        body: {
+          nome_completo: novoMotoristaForm.nome_completo,
+          email: novoMotoristaForm.email,
+          telefone: novoMotoristaForm.telefone,
+          cpf: novoMotoristaForm.cpf,
+          cnh: novoMotoristaForm.cnh,
+          veiculo_modelo: novoMotoristaForm.veiculo_modelo,
+          veiculo_placa: novoMotoristaForm.veiculo_placa,
+          veiculo_cor: novoMotoristaForm.veiculo_cor,
+          categoria: novoMotoristaForm.categoria,
+          aceita_pet: novoMotoristaForm.aceita_pet,
+        },
+      });
+
+      if (error) throw error;
+      const motoristaId = data.motorista_id;
+
+      // 2. Fazer Upload da Foto de Perfil (se houver) e atualizar a tabela usuarios
+      if (arquivosUpload.foto_perfil) {
+        const fotoPerfilUrl = await uploadFileToStorage(arquivosUpload.foto_perfil, 'perfis');
+        await supabase
+          .from('usuarios')
+          .update({ foto_perfil_url: fotoPerfilUrl })
+          .eq('id', (await supabase.from('motoristas').select('usuario_id').eq('id', motoristaId).single()).data?.usuario_id);
+      }
+
+      // 3. Fazer Upload e Inserir os Documentos Obrigatórios na tabela documentos_motorista
+      const docsToInsert = [];
+
+      if (arquivosUpload.cnh) {
+        const urlCnh = await uploadFileToStorage(arquivosUpload.cnh, 'cnh');
+        docsToInsert.push({ motorista_id: motoristaId, tipo_documento: 'cnh', url: urlCnh });
+      }
+      if (arquivosUpload.rg) {
+        const urlRg = await uploadFileToStorage(arquivosUpload.rg, 'rg');
+        docsToInsert.push({ motorista_id: motoristaId, tipo_documento: 'rg', url: urlRg });
+      }
+      if (arquivosUpload.veiculo) {
+        const urlVeiculo = await uploadFileToStorage(arquivosUpload.veiculo, 'veiculo');
+        docsToInsert.push({ motorista_id: motoristaId, tipo_documento: 'veiculo', url: urlVeiculo });
+      }
+      if (arquivosUpload.documento_veiculo) {
+        const urlDocVeiculo = await uploadFileToStorage(arquivosUpload.documento_veiculo, 'documento_veiculo');
+        docsToInsert.push({ motorista_id: motoristaId, tipo_documento: 'documento_veiculo', url: urlDocVeiculo });
+      }
+      if (arquivosUpload.placa) {
+        const urlPlaca = await uploadFileToStorage(arquivosUpload.placa, 'placa');
+        docsToInsert.push({ motorista_id: motoristaId, tipo_documento: 'placa', url: urlPlaca });
+      }
+
+      if (docsToInsert.length > 0) {
+        const { error: docError } = await supabase.from('documentos_motorista').insert(docsToInsert);
+        if (docError) throw docError;
+      }
+
+      alert(
+        `🎉 Motorista cadastrado com sucesso!\n\n` +
+        `📧 Um e-mail contendo as credenciais de acesso e a senha temporária gerada foi enviado automaticamente para: ${novoMotoristaForm.email}`
+      );
+
+      setIsCreating(false);
+      setNovoMotoristaForm({
+        nome_completo: '',
+        email: '',
+        telefone: '',
+        cpf: '',
+        cnh: '',
+        veiculo_modelo: '',
+        veiculo_placa: '',
+        veiculo_cor: '',
+        categoria: 'comum',
+        aceita_pet: false,
+      });
+      setArquivosUpload({
+        foto_perfil: null,
+        cnh: null,
+        rg: null,
+        veiculo: null,
+        documento_veiculo: null,
+        placa: null,
+      });
+      fetchMotoristas();
+    } catch (err: any) {
+      console.error(err);
+      alert(`Erro ao cadastrar motorista: ${err.message || err}`);
+    } finally {
+      setSavingMotorista(false);
+    }
+  };
+
   /* ================= ACOES DA CONTA ================= */
   const toggleOnline = async (id: string, currentStatus: boolean) => {
     const newStatus = !currentStatus;
@@ -221,7 +376,7 @@ export const MotoboyList: React.FC = () => {
 
     if (!currentBloqueado) {
       motivo = window.prompt('Motivo do bloqueio (opcional):', 'Infração operacional');
-      if (motivo === null) return; // cancelou
+      if (motivo === null) return;
     }
 
     const newBloqueado = !currentBloqueado;
@@ -248,7 +403,7 @@ export const MotoboyList: React.FC = () => {
         .update({
           bloqueado: newBloqueado,
           motivo_bloqueio: newBloqueado ? motivo : null,
-          online: false, // se bloqueado, sai de linha
+          online: false,
         })
         .eq('id', moto.id);
       if (error) throw error;
@@ -268,7 +423,6 @@ export const MotoboyList: React.FC = () => {
       const proximoVencimento = new Date();
       proximoVencimento.setDate(proximoVencimento.getDate() + 30);
 
-      // 1. Atualizar solicitação de taxa
       const { error: solErr } = await supabase
         .from('solicitacoes_pagamento_taxa')
         .update({
@@ -279,7 +433,6 @@ export const MotoboyList: React.FC = () => {
 
       if (solErr) throw solErr;
 
-      // 2. Atualizar tabela de motoristas liberando a taxa
       const { error: motoErr } = await supabase
         .from('motoristas')
         .update({
@@ -314,7 +467,6 @@ export const MotoboyList: React.FC = () => {
     }
   };
 
-  /* ================= REALTIME ================= */
   useEffect(() => {
     fetchMotoristas();
 
@@ -340,14 +492,22 @@ export const MotoboyList: React.FC = () => {
   return (
     <>
       <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-        <header className="flex items-center justify-between border-b border-slate-100 bg-slate-50/50 p-6">
+        <header className="flex flex-wrap items-center justify-between border-b border-slate-100 bg-slate-50/50 p-6 gap-4">
           <div>
             <h2 className="text-xl font-bold text-slate-800">Gestão de Motoristas</h2>
             <p className="text-xs text-slate-500">Acompanhe disponibilidade, aceitações, pagamentos e status dos motoristas.</p>
           </div>
-          <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-bold text-slate-700 shadow-sm">
-            Total: {motoristas.length}
-          </span>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setIsCreating(true)}
+              className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-md hover:bg-blue-700 transition-colors"
+            >
+              <UserPlus size={16} /> Novo Motorista
+            </button>
+            <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-sm">
+              Total: {motoristas.length}
+            </span>
+          </div>
         </header>
 
         <div className="overflow-x-auto">
@@ -368,13 +528,12 @@ export const MotoboyList: React.FC = () => {
                 const emCorrida = moto.em_corrida;
                 const bloqueado = moto.bloqueado;
                 const aprovado = moto.status_aprovacao === 'aprovado';
-                const taxaPaga = moto.taxa_mensal_paga;
+                const taxaPaga = isTaxaRealmenteEmDia(moto);
                 const taxaAceitacao = Math.round(Number(moto.taxa_aceitacao) || 100);
                 const avaliacao = Number(moto.avaliacao_media || 5.0).toFixed(1);
 
                 return (
                   <tr key={moto.id} className="transition-colors hover:bg-slate-50/80">
-                    {/* MOTORISTA & VEÍCULO */}
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-100 border border-slate-200">
@@ -406,7 +565,6 @@ export const MotoboyList: React.FC = () => {
                       </div>
                     </td>
 
-                    {/* STATUS OPERACIONAL */}
                     <td className="px-6 py-4 text-center">
                       <div className="flex flex-col items-center gap-1.5">
                         {bloqueado ? (
@@ -433,7 +591,6 @@ export const MotoboyList: React.FC = () => {
                       </div>
                     </td>
 
-                    {/* DESEMPENHO E AVALIAÇÃO */}
                     <td className="px-6 py-4 text-center">
                       <div className="flex flex-col items-center gap-1">
                         <div className="flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-700 border border-amber-200/60">
@@ -441,7 +598,6 @@ export const MotoboyList: React.FC = () => {
                           <span>{avaliacao}</span>
                         </div>
 
-                        {/* Velocímetro da Taxa de Aceitação */}
                         <div className="w-28 space-y-1 mt-1">
                           <div className="flex justify-between text-[10px] font-semibold text-slate-500">
                             <span>Aceitação</span>
@@ -461,7 +617,6 @@ export const MotoboyList: React.FC = () => {
                       </div>
                     </td>
 
-                    {/* TAXA MENSAL */}
                     <td className="px-6 py-4 text-center">
                       <div className="flex flex-col items-center gap-1">
                         {taxaPaga ? (
@@ -469,7 +624,7 @@ export const MotoboyList: React.FC = () => {
                             <CheckCircle2 size={12} /> Em dia
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700 border border-amber-200">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700 border border-emerald-200">
                             <AlertCircle size={12} /> Pendente
                           </span>
                         )}
@@ -479,7 +634,6 @@ export const MotoboyList: React.FC = () => {
                       </div>
                     </td>
 
-                    {/* AÇÕES */}
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
@@ -501,7 +655,7 @@ export const MotoboyList: React.FC = () => {
                               ? 'border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100'
                               : 'border-red-200 bg-red-50 text-red-500 hover:bg-red-100'
                           }`}
-                          title={aprovado ? 'Status: Aprovado (clique para reprovar)' : 'Status: Pendente/Reprovado (clique para aprovar)'}
+                          title={aprovado ? 'Status: Aprovado' : 'Status: Pendente'}
                         >
                           {aprovado ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />}
                         </button>
@@ -534,7 +688,240 @@ export const MotoboyList: React.FC = () => {
         </div>
       </div>
 
-      {/* MODAL DE DETALHES COMPLETO */}
+      {/* MODAL DE CADASTRO DE NOVO MOTORISTA */}
+      {isCreating && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="relative max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl border border-slate-100">
+            <button
+              onClick={() => setIsCreating(false)}
+              className="absolute right-4 top-4 rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+            >
+              <X size={20} />
+            </button>
+
+            <div className="mb-6">
+              <h2 className="text-xl font-bold text-slate-800">Cadastrar Novo Motorista</h2>
+              <p className="text-xs text-slate-500">Faça o upload dos documentos e preencha os dados. O sistema enviará as credenciais de acesso por e-mail automaticamente.</p>
+            </div>
+
+            <form onSubmit={handleCadastrarMotorista} className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Nome Completo *</label>
+                  <input
+                    type="text"
+                    required
+                    value={novoMotoristaForm.nome_completo}
+                    onChange={(e) => setNovoMotoristaForm({ ...novoMotoristaForm, nome_completo: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                    placeholder="Ex: João da Silva"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">E-mail (Para Envio da Senha) *</label>
+                  <input
+                    type="email"
+                    required
+                    value={novoMotoristaForm.email}
+                    onChange={(e) => setNovoMotoristaForm({ ...novoMotoristaForm, email: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                    placeholder="joao@email.com"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Telefone / WhatsApp *</label>
+                  <input
+                    type="text"
+                    required
+                    value={novoMotoristaForm.telefone}
+                    onChange={(e) => setNovoMotoristaForm({ ...novoMotoristaForm, telefone: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                    placeholder="(35) 99999-9999"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">CPF *</label>
+                  <input
+                    type="text"
+                    required
+                    value={novoMotoristaForm.cpf}
+                    onChange={(e) => setNovoMotoristaForm({ ...novoMotoristaForm, cpf: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                    placeholder="000.000.000-00"
+                  />
+                </div>
+              </div>
+
+              <div className="border-t border-slate-200 pt-4 mt-4">
+                <h3 className="text-sm font-bold text-slate-700 mb-3">Informações do Veículo & CNH</h3>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Número da CNH *</label>
+                    <input
+                      type="text"
+                      required
+                      value={novoMotoristaForm.cnh}
+                      onChange={(e) => setNovoMotoristaForm({ ...novoMotoristaForm, cnh: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                      placeholder="Registro CNH"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Modelo do Veículo *</label>
+                    <input
+                      type="text"
+                      required
+                      value={novoMotoristaForm.veiculo_modelo}
+                      onChange={(e) => setNovoMotoristaForm({ ...novoMotoristaForm, veiculo_modelo: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                      placeholder="Ex: Honda CG 160"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Placa *</label>
+                    <input
+                      type="text"
+                      required
+                      value={novoMotoristaForm.veiculo_placa}
+                      onChange={(e) => setNovoMotoristaForm({ ...novoMotoristaForm, veiculo_placa: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 font-mono uppercase focus:border-blue-500 focus:outline-none"
+                      placeholder="ABC-1234"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 mt-3">
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Cor do Veículo *</label>
+                    <input
+                      type="text"
+                      required
+                      value={novoMotoristaForm.veiculo_cor}
+                      onChange={(e) => setNovoMotoristaForm({ ...novoMotoristaForm, veiculo_cor: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                      placeholder="Ex: Vermelha"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Categoria do Veículo *</label>
+                    <select
+                      value={novoMotoristaForm.categoria}
+                      onChange={(e) => setNovoMotoristaForm({ ...novoMotoristaForm, categoria: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 bg-white focus:border-blue-500 focus:outline-none"
+                    >
+                      <option value="comum">Comum</option>
+                      <option value="prime">Prime</option>
+                      <option value="executivo">Executivo</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center pt-5">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={novoMotoristaForm.aceita_pet}
+                        onChange={(e) => setNovoMotoristaForm({ ...novoMotoristaForm, aceita_pet: e.target.checked })}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 h-4 w-4"
+                      />
+                      <span className="text-sm font-semibold text-slate-700">Aceita Pet 🐾 (Opcional)</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* UPLOAD DE ARQUIVOS */}
+              <div className="border-t border-slate-200 pt-4 mt-4">
+                <h3 className="text-sm font-bold text-slate-700 mb-3 flex items-center gap-2">
+                  <Upload size={16} className="text-blue-600" /> Upload de Fotos e Documentos Obrigatórios
+                </h3>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Foto de Perfil *</label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      required
+                      onChange={(e) => setArquivosUpload({ ...arquivosUpload, foto_perfil: e.target.files?.[0] || null })}
+                      className="w-full rounded-xl border border-slate-200 p-2 text-xs text-slate-600 file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Foto da CNH *</label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      required
+                      onChange={(e) => setArquivosUpload({ ...arquivosUpload, cnh: e.target.files?.[0] || null })}
+                      className="w-full rounded-xl border border-slate-200 p-2 text-xs text-slate-600 file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Foto do RG *</label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      required
+                      onChange={(e) => setArquivosUpload({ ...arquivosUpload, rg: e.target.files?.[0] || null })}
+                      className="w-full rounded-xl border border-slate-200 p-2 text-xs text-slate-600 file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Foto do Carro / Veículo *</label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      required
+                      onChange={(e) => setArquivosUpload({ ...arquivosUpload, veiculo: e.target.files?.[0] || null })}
+                      className="w-full rounded-xl border border-slate-200 p-2 text-xs text-slate-600 file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Documento do Veículo (CRLV) *</label>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      required
+                      onChange={(e) => setArquivosUpload({ ...arquivosUpload, documento_veiculo: e.target.files?.[0] || null })}
+                      className="w-full rounded-xl border border-slate-200 p-2 text-xs text-slate-600 file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">Foto da Placa *</label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      required
+                      onChange={(e) => setArquivosUpload({ ...arquivosUpload, placa: e.target.files?.[0] || null })}
+                      className="w-full rounded-xl border border-slate-200 p-2 text-xs text-slate-600 file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-6 flex justify-end gap-3 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setIsCreating(false)}
+                  className="rounded-xl bg-slate-100 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-200 transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingMotorista}
+                  className="rounded-xl bg-blue-600 px-6 py-2.5 text-sm font-bold text-white hover:bg-blue-700 transition-colors shadow-md disabled:opacity-50"
+                >
+                  {savingMotorista ? 'Enviando & Notificando...' : 'Salvar & Notificar por E-mail'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE DETALHES EXISTENTE */}
       {selectedMotorista && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
           <div className="relative max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl border border-slate-100">
@@ -545,7 +932,6 @@ export const MotoboyList: React.FC = () => {
               <X size={20} />
             </button>
 
-            {/* Cabeçalho do Perfil */}
             <div className="mb-6 flex flex-wrap items-start gap-4 pr-8">
               <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 shadow-md">
                 {selectedMotorista.usuarios?.foto_perfil_url ? (
@@ -596,7 +982,6 @@ export const MotoboyList: React.FC = () => {
               </div>
             </div>
 
-            {/* Abas */}
             <div className="mb-6 flex gap-2 border-b border-slate-200/80 pb-3">
               <button
                 onClick={() => setActiveTab('overview')}
@@ -636,10 +1021,8 @@ export const MotoboyList: React.FC = () => {
               </div>
             ) : (
               <>
-                {/* ABA 1: OVERVIEW */}
                 {activeTab === 'overview' && (
                   <div className="space-y-6">
-                    {/* Indicadores Cards */}
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                       <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4">
                         <span className="text-xs font-semibold uppercase text-slate-400">Total de Corridas</span>
@@ -659,7 +1042,6 @@ export const MotoboyList: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Dados do Veículo */}
                     <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
                       <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700 flex items-center gap-2">
                         <Car size={16} className="text-blue-600" /> Informações do Veículo
@@ -684,7 +1066,6 @@ export const MotoboyList: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Últimas Corridas */}
                     <div className="space-y-3">
                       <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">Últimas Corridas Realizadas</h3>
                       {modalData.corridas.length === 0 ? (
@@ -727,32 +1108,32 @@ export const MotoboyList: React.FC = () => {
                   </div>
                 )}
 
-                {/* ABA 2: FINANCEIRO */}
                 {activeTab === 'financial' && (
                   <div className="space-y-6">
-                    {/* Status da Taxa Mensal */}
                     <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-5 space-y-3">
                       <div className="flex items-center justify-between">
                         <div>
                           <h3 className="text-sm font-bold text-slate-800">Status da Taxa Mensal do Sistema</h3>
                           <p className="text-xs text-slate-500">Valor fixo: {formatCurrency(selectedMotorista.valor_taxa_mensal || 50)}</p>
+                          <p className="text-xs text-slate-400 mt-1">Vencimento: {formatDate(selectedMotorista.data_vencimento_taxa)}</p>
                         </div>
                         <span className={`rounded-full px-3 py-1 text-xs font-bold ${
-                          selectedMotorista.taxa_mensal_paga ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                          isTaxaRealmenteEmDia(selectedMotorista) ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                         }`}>
-                          {selectedMotorista.taxa_mensal_paga ? 'Taxa em Dia' : 'Pagamento Pendente'}
+                          {isTaxaRealmenteEmDia(selectedMotorista) ? 'Taxa em Dia' : 'Pagamento Pendente'}
                         </span>
                       </div>
 
-                      {/* Solicitações de taxa pendentes */}
-                      {modalData.solicitacoesTaxa.length > 0 && (
-                        <div className="mt-3 space-y-2 border-t border-slate-200 pt-3">
-                          <h4 className="text-xs font-bold uppercase text-slate-600">Solicitações de Pagamento Enviadas pelo Motorista</h4>
-                          {modalData.solicitacoesTaxa.map((sol) => (
-                            <div key={sol.id} className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3 text-xs">
+                      <div className="mt-4 space-y-2 border-t border-slate-200 pt-3">
+                        <h4 className="text-xs font-bold uppercase text-slate-600">Tentativas e Solicitações de Pagamento de Taxa</h4>
+                        {modalData.solicitacoesTaxa.length === 0 ? (
+                          <p className="text-xs text-slate-400 italic">Nenhuma solicitação de taxa enviada pelo motorista.</p>
+                        ) : (
+                          modalData.solicitacoesTaxa.map((sol) => (
+                            <div key={sol.id} className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-sm">
                               <div>
                                 <p className="font-bold text-slate-800">Valor: {formatCurrency(sol.valor)}</p>
-                                <p className="text-slate-400">Data: {new Date(sol.created_at).toLocaleString('pt-BR')}</p>
+                                <p className="text-slate-400">Enviado em: {new Date(sol.created_at).toLocaleString('pt-BR')}</p>
                               </div>
                               {sol.status === 'pago' ? (
                                 <span className="font-bold text-emerald-600 flex items-center gap-1">
@@ -768,12 +1149,11 @@ export const MotoboyList: React.FC = () => {
                                 </button>
                               )}
                             </div>
-                          ))}
-                        </div>
-                      )}
+                          ))
+                        )}
+                      </div>
                     </div>
 
-                    {/* Histórico de Faturamento de Corridas */}
                     <div className="space-y-3">
                       <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">Ganhos em Corridas (Pagamentos)</h3>
                       {modalData.pagamentos.length === 0 ? (
@@ -816,7 +1196,6 @@ export const MotoboyList: React.FC = () => {
                   </div>
                 )}
 
-                {/* ABA 3: DOCUMENTAÇÃO */}
                 {activeTab === 'documents' && (
                   <div className="space-y-4">
                     {modalData.documentos.length === 0 ? (
